@@ -1,7 +1,7 @@
 <?php
 function map_message_selection($raw) {
     $items=json_decode($raw,true);
-    if(!is_array($items)||!$items||count($items)>500)throw new RuntimeException('Selecione de 1 a 500 clientes por composição de mensagem.');
+    if(!is_array($items)||!$items)throw new RuntimeException('Selecione pelo menos um cliente para preparar a mensagem.');
     $selected=array();
     foreach($items as $item){
         if(!is_array($item)||!isset($item['id'],$item['client_kind'])||!in_array($item['client_kind'],array('primary','additional'),true))throw new RuntimeException('Seleção inválida. Atualize o Mapa.');
@@ -19,7 +19,8 @@ function map_message_recipients($selected) {
         $ids=array();foreach($selected as $item)if($item['client_kind']===$kind)$ids[]=(int)$item['id'];
         if(!$ids)continue;
         // IDs are validated integers; group scope comes only from the native permission policy.
-        $in=implode(',',$ids);
+        foreach(array_chunk($ids,1000) as $batch){
+        $in=implode(',',$batch);
         $sql=$kind==='primary'?'SELECT c.id,c.login FROM sis_cliente c WHERE c.id IN ('.$in.') AND ('.map_client_scope_sql('c').')'
             :'SELECT a.id,c.login FROM sis_adicional a INNER JOIN sis_cliente c ON c.login=a.login WHERE a.id IN ('.$in.') AND ('.map_client_scope_sql('c').')';
         $result=$link->query($sql);if(!$result)throw new RuntimeException('Não foi possível conferir os destinatários.');
@@ -29,6 +30,7 @@ function map_message_recipients($selected) {
             // quotes, backslashes or control characters into that legacy interface.
             if($login===''||preg_match('/[\x00-\x1f\x7f\x27\x5c]/',$login))throw new RuntimeException('Um login contém caracteres não suportados pelo compositor nativo. Confira o cadastro.');
             $found[$kind.':'.$row['id']]=true;$recipients[$login]=$login;
+        }
         }
     }
     if(count($found)!==count($selected))throw new RuntimeException('A seleção contém clientes indisponíveis ou fora dos grupos autorizados. Atualize o Mapa e selecione novamente.');
