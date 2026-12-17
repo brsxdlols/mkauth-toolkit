@@ -5,15 +5,16 @@
  };
  window.mkaMapRegionSelection=function(L,map,onChange,options){
   options=options||{};
-  var container=map.getContainer(),bounds=null,selected=null,preview=null,start=null,last=null,armed=false,revealing=false,spaceHeld=false,saved=[],blockClick=false,regions=[],selectedLayers=[],editGroups=[],editing=null,panStart=null,panMoved=false;
-  var control=L.control({position:'bottomleft'}),box,text,clear,main,toolbar,summary,actions,items=[],permissions={},polygonMode=false,vertices=[],vertexLayers=[],polygonButton;
+  var container=map.getContainer(),bounds=null,selected=null,preview=null,start=null,last=null,armed=false,revealing=false,spaceHeld=false,saved=[],blockClick=false,regions=[],selectedLayers=[],editGroups=[],editing=null,panStart=null,panMoved=false,suppressTouchClick=false;
+  var control=L.control({position:'bottomleft'}),box,text,clear,main,toolbar,summary,actions,items=[],permissions={},polygonMode=false,vertices=[],vertexLayers=[],polygonButton,confirmButton,rectangleButton;
+  function bindAction(button,action){var lastTouch=-Infinity;button.addEventListener('pointerup',function(event){if(event.pointerType!=='touch'||button.disabled)return;lastTouch=Date.now();suppressTouchClick=true;event.preventDefault();event.stopPropagation();action();});button.addEventListener('click',function(event){if(Date.now()-lastTouch<500)return;action();});}
   control.onAdd=function(){
    box=L.DomUtil.create('div','map-region-control');text=document.createElement('span');text.setAttribute('role','status');text.setAttribute('aria-live','polite');
    clear=document.createElement('button');clear.type='button';clear.textContent='Limpar região';clear.disabled=true;
-   main=document.createElement('div');main.className='map-region-main';main.appendChild(text);toolbar=document.createElement('div');toolbar.className='map-region-toolbar';polygonButton=document.createElement('button');polygonButton.type='button';polygonButton.textContent='Polígono';polygonButton.addEventListener('click',function(){if(polygonMode){release();return;}release();polygonMode=true;arm();beginReveal();status();});toolbar.appendChild(polygonButton);toolbar.appendChild(clear);summary=document.createElement('div');summary.className='map-region-summary';summary.setAttribute('aria-live','polite');actions=document.createElement('div');actions.className='map-region-actions';box.appendChild(main);box.appendChild(toolbar);L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);
-   clear.addEventListener('click',function(){reset(true);});status();return box;
+   main=document.createElement('div');main.className='map-region-main';main.appendChild(text);toolbar=document.createElement('div');toolbar.className='map-region-toolbar';polygonButton=document.createElement('button');polygonButton.type='button';polygonButton.textContent='Polígono';polygonButton.addEventListener('click',function(){if(polygonMode){release();return;}release();polygonMode=true;arm();beginReveal();status();});rectangleButton=document.createElement('button');rectangleButton.type='button';rectangleButton.textContent='Retângulo';rectangleButton.addEventListener('click',function(){release();arm();beginReveal();});confirmButton=document.createElement('button');confirmButton.type='button';confirmButton.textContent='Selecionar';confirmButton.className='map-region-confirm';bindAction(confirmButton,confirmSelection);toolbar.appendChild(polygonButton);toolbar.appendChild(rectangleButton);toolbar.appendChild(confirmButton);toolbar.appendChild(clear);summary=document.createElement('div');summary.className='map-region-summary';summary.setAttribute('aria-live','polite');actions=document.createElement('div');actions.className='map-region-actions';box.appendChild(main);box.appendChild(toolbar);L.DomEvent.disableClickPropagation(box);L.DomEvent.disableScrollPropagation(box);
+   bindAction(clear,function(){reset(true);});status();return box;
   };
-  function status(){if(!text)return;polygonButton.textContent=polygonMode?'Cancelar desenho':'Polígono';polygonButton.setAttribute('aria-pressed',polygonMode?'true':'false');text.textContent=revealing?'Todos os clientes dos filtros atuais estão visíveis para acrescentar uma área. Ajuste os pontos e pressione Enter para mostrar só a seleção.':polygonMode?'Clique nos pontos do mapa. Arraste um ponto para ajustar. Feche no primeiro ponto ou Enter. Sem Espaço, arraste o fundo para navegar.':armed?'Arraste para retângulo ou clique para iniciar um polígono.':bounds?'Arraste os pontos para ajustar · Espaço para acrescentar. Esc ou Limpar região remove tudo.':'Segure Espaço: arraste para retângulo ou clique para polígono.';clear.disabled=!bounds&&!polygonMode;}
+  function status(){if(!text)return;polygonButton.textContent=polygonMode?'Cancelar desenho':'Polígono';polygonButton.setAttribute('aria-pressed',polygonMode?'true':'false');text.textContent=revealing?'Todos os clientes dos filtros atuais estão visíveis para acrescentar uma área. Ajuste os pontos e toque em Selecionar (ou Enter).':polygonMode?'Clique nos pontos do mapa. Arraste um ponto para ajustar. Feche no primeiro ponto ou confirme a seleção. Sem Espaço, arraste o fundo para navegar.':armed?'Arraste para retângulo ou clique para iniciar um polígono.':bounds?'Arraste os pontos para ajustar · Espaço para acrescentar. Esc ou Limpar região remove tudo.':'Escolha Polígono para marcar os pontos ou Retângulo para arrastar. No computador, use também Espaço.';clear.disabled=!bounds&&!polygonMode&&!revealing;confirmButton.disabled=polygonMode?vertices.length<3:!bounds;confirmButton.hidden=!revealing&&!polygonMode;rectangleButton.setAttribute('aria-pressed',armed&&!polygonMode?'true':'false');}
   function setClients(clients,allowed){
    items=clients;permissions=allowed||{};
    if(bounds&&permissions.canViewTotals===true){
@@ -40,7 +41,7 @@
    if(!start||!last){cancel();return;}
    var valid=Math.abs(last.x-start.x)>=5&&Math.abs(last.y-start.y)>=5;
    if(valid){var shape=preview;preview=null;commitRegion(shape,{contains:function(point){return shape.getBounds().contains(point);}});addRectangleHandles(shape);onChange(bounds,revealing);}
-   cancel();status();
+   cancel();if(!spaceHeld)restore();status();
   }
   function commitRegion(shape,region){selectedLayers.push(shape);regions.push(region);bounds={contains:function(point){return regions.some(function(part){return part.contains(point);});}};}
   function rectangleCorners(shape){var b=shape.getBounds();return [b.getNorthWest(),b.getNorthEast(),b.getSouthEast(),b.getSouthWest()];}
@@ -66,13 +67,14 @@
    if(vertices.length>=3&&map.latLngToContainerPoint(vertices[0]).distanceTo(pos)<=12){finishPolygon();return;}
    if(vertices.length&&map.latLngToContainerPoint(vertices[vertices.length-1]).distanceTo(pos)<3)return;
    vertices.push(latlng);vertexLayers.push(L.circleMarker(latlng,{radius:5,color:'#1769aa',fillColor:'#fff',fillOpacity:1,interactive:false}).addTo(map));
-   if(preview)preview.setLatLngs(vertices);else preview=L.polygon(vertices,{color:'#1769aa',weight:2,fillOpacity:0.15,interactive:false}).addTo(map);
+   if(preview)preview.setLatLngs(vertices);else preview=L.polygon(vertices,{color:'#1769aa',weight:2,fillOpacity:0.15,interactive:false}).addTo(map);status();
   }
   function reset(notify){release(false);editGroups.forEach(function(group){group.handles.forEach(function(handle){map.removeLayer(handle);});});editGroups=[];selectedLayers.forEach(function(shape){map.removeLayer(shape);});selectedLayers=[];regions=[];selected=null;bounds=null;status();if(notify)onChange(null);}
   function point(event){return map.mouseEventToContainerPoint(event);}
   function update(event){last=point(event);preview.setBounds(L.latLngBounds(map.containerPointToLatLng(start),map.containerPointToLatLng(last)));}
+  function confirmSelection(){if(polygonMode){finishPolygon();if(polygonMode)return;}if(!bounds)return;endReveal();if(!spaceHeld)restore();status();}
   function keydown(event){
-   if(event.key==='Enter'&&!editable(event.target)&&(polygonMode||revealing)){event.preventDefault();if(polygonMode){finishPolygon();if(polygonMode)return;}endReveal();if(!spaceHeld)restore();return;}
+   if(event.key==='Enter'&&!editable(event.target)&&(polygonMode||revealing)){event.preventDefault();confirmSelection();return;}
    if(event.key==='Escape'&&(bounds||armed||polygonMode)){event.preventDefault();reset(true);return;}
    if((event.code!=='Space'&&event.key!==' ')||event.repeat||editable(event.target)||!available())return;
    spaceHeld=true;
@@ -80,7 +82,7 @@
   }
   function keyup(event){if(event.code==='Space'||event.key===' '){spaceHeld=false;if(armed){event.preventDefault();if(!polygonMode)finish();restore();}}}
   function down(event){
-   blockClick=false;panMoved=false;
+   blockClick=false;panMoved=false;suppressTouchClick=false;
    if(event.button!==0||event.target.closest('.leaflet-control,.leaflet-popup'))return;
    var pos=point(event),groups=editGroups.slice();if(polygonMode)groups.push({ring:vertices,shape:preview,handles:vertexLayers,draft:true});
    for(var g=groups.length-1;g>=0;g--){for(var i=0;i<groups[g].ring.length;i++){if(map.latLngToContainerPoint(groups[g].ring[i]).distanceTo(pos)<=9){editing={group:groups[g],index:i,opposite:groups[g].rectangle?groups[g].ring[(i+2)%4]:null,start:pos,moved:false};arm();event.preventDefault();event.stopImmediatePropagation();return;}}}
@@ -97,7 +99,7 @@
    if(editing){var moved=editing.moved;editing=null;if(!spaceHeld)restore();if(moved){event.preventDefault();event.stopPropagation();blockClick=true;}return;}
    if(panStart){panStart=null;if(panMoved){blockClick=true;}return;}
    if(!armed||!start)return;event.preventDefault();event.stopPropagation();update(event);blockClick=true;if(last.distanceTo(start)<5){cancel();polygonMode=true;polygonClick(event);status();}else finish();}
-  function click(event){if(blockClick&&!event.target.closest('.leaflet-control')){blockClick=false;event.preventDefault();event.stopImmediatePropagation();return;}if(polygonMode&&!event.target.closest('.leaflet-control,.leaflet-popup')){event.preventDefault();event.stopImmediatePropagation();polygonClick(event);if(!spaceHeld)restore();return;}if(armed||blockClick){if(!event.target.closest('.leaflet-control')){event.preventDefault();event.stopImmediatePropagation();}}}
+  function click(event){if(suppressTouchClick){suppressTouchClick=false;event.preventDefault();event.stopImmediatePropagation();return;}if(blockClick&&!event.target.closest('.leaflet-control')){blockClick=false;event.preventDefault();event.stopImmediatePropagation();return;}if(polygonMode&&!event.target.closest('.leaflet-control,.leaflet-popup')){event.preventDefault();event.stopImmediatePropagation();polygonClick(event);if(!spaceHeld)restore();return;}if(armed||blockClick){if(!event.target.closest('.leaflet-control')){event.preventDefault();event.stopImmediatePropagation();}}}
   function visibility(){if(document.hidden)release();}
   document.addEventListener('keydown',keydown,true);document.addEventListener('keyup',keyup,true);
   container.addEventListener('pointerdown',down,true);document.addEventListener('pointermove',move,true);document.addEventListener('pointerup',up,true);container.addEventListener('click',click,true);
