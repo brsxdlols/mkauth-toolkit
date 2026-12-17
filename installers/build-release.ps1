@@ -1,4 +1,4 @@
-param([string]$Version = "2.14.60")
+param([string]$Version = "2.14.61")
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"
